@@ -224,6 +224,13 @@ export async function runNativeChatCliFork(args: {
         sessionId: subject.sessionId,
         workspaceId: subject.workspaceId
       })
+      // The terminal now owns a fork of this conversation; keeping the source chat open would
+      // leave two live surfaces whose messages silently diverge.
+      const state = useAppStore.getState()
+      const source = state.unifiedTabsByWorktree[tab.worktreeId]?.find((item) => item.id === tab.id)
+      if (source?.contentType === 'agent-session' && source.entityId === subject.sessionId) {
+        state.closeUnifiedTab(tab.id)
+      }
     }
   } catch (error) {
     if (pending.get(key) === controller) {
