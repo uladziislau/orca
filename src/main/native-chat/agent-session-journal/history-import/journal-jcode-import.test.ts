@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -116,5 +116,123 @@ describe('jcode transcript import', () => {
     await writeSnapshot({ id, working_dir: dir, messages: [] })
     const imported = await prepare(join(dir, `${id}.json`))
     expect(imported).toMatchObject({ ok: true, items: [], sourceEmpty: true })
+  })
+
+  it('parses JSON-string tool input and keeps an error result', async () => {
+    await writeSnapshot({
+      id,
+      working_dir: dir,
+      messages: [
+        {
+          id: 'call',
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 'tool-1', name: 'write', input: '{"path":"a.txt"}' },
+            { type: 'tool_result', tool_use_id: 'tool-1', content: 'denied', is_error: true },
+            { type: 'image', media_type: 'image/png', data: 'AAAA' }
+          ]
+        }
+      ]
+    })
+    const imported = await prepare(join(dir, `${id}.json`))
+    expect(imported.ok).toBe(true)
+    if (!imported.ok) {
+      return
+    }
+    expect(imported.items.map((item) => item.body)).toEqual([
+      {
+        kind: 'tool-call',
+        name: 'write',
+        input: { path: 'a.txt' },
+        callId: 'tool-1',
+        state: 'completed'
+      },
+      {
+        kind: 'message',
+        role: 'tool',
+        blocks: [{ type: 'tool-result', output: 'denied', isError: true, callId: 'tool-1' }]
+      }
+    ])
+  })
+
+  it('skips system reminders and accepts a snapshot without a cwd', async () => {
+    await writeSnapshot({
+      id,
+      messages: [
+        {
+          id: 'scheduled',
+          role: 'user',
+          content: [{ type: 'text', text: '[Scheduled task] run' }]
+        },
+        { id: 'system', role: 'system', content: 'ignore me' },
+        { id: 'prompt', role: 'user', content: 'hello' }
+      ]
+    })
+    const imported = await prepare(join(dir, `${id}.json`))
+    expect(imported).toMatchObject({ ok: true })
+    if (!imported.ok) {
+      return
+    }
+    expect(imported.items).toHaveLength(1)
+    expect(imported.items[0]?.identity.recordId).toBe('prompt:0')
+  })
+
+  it('refuses a snapshot whose stored id differs even when its file name matches', async () => {
+    await writeSnapshot({
+      id: 'session_other_1_abc',
+      working_dir: dir,
+      messages: []
+    })
+    const imported = await prepare(join(dir, `${id}.json`))
+    expect(imported).toMatchObject({
+      ok: false,
+      error: 'The saved conversation does not match the requested provider identity.'
+    })
+  })
+
+  it('refuses a snapshot saved for another workspace', async () => {
+    await writeSnapshot({ id, working_dir: join(dir, 'elsewhere'), messages: [] })
+    const imported = await prepareJcodeImport(
+      id,
+      {
+        filePath: join(dir, `${id}.json`),
+        source: { providerSessionId: id, workspaceCwd: dir }
+      },
+      LEGACY_IMPORT_BLOCK_LIMITS,
+      MAX_LEGACY_IMPORT_RETAINED_BYTES
+    )
+    expect(imported.ok).toBe(false)
+  })
+
+  it('refuses a snapshot larger than the retained-history budget before reading it', async () => {
+    const filePath = join(dir, `${id}.json`)
+    await writeFile(filePath, '{}')
+    await truncate(filePath, MAX_LEGACY_IMPORT_RETAINED_BYTES + 1)
+    const imported = await prepare(filePath)
+    expect(imported).toMatchObject({
+      ok: false,
+      error: 'The saved conversation is too large to import.'
+    })
+  })
+
+  it('bounds a long text block with the journal truncation marker', async () => {
+    await writeSnapshot({
+      id,
+      working_dir: dir,
+      messages: [
+        { id: 'long', role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(20_000) }] }
+      ]
+    })
+    const imported = await prepare(join(dir, `${id}.json`))
+    expect(imported.ok).toBe(true)
+    if (!imported.ok) {
+      return
+    }
+    const body = imported.items[0]?.body
+    expect(body?.kind).toBe('message')
+    const block = body?.kind === 'message' ? body.blocks[0] : undefined
+    const text = block?.type === 'text' ? block.text : null
+    expect(text).toContain('[Orca: output truncated')
+    expect(text?.length).toBeLessThan(20_000)
   })
 })

@@ -18,9 +18,6 @@ import { createNewestItemWindow } from './journal-newest-item-window'
 import { replacementItem } from './journal-replacement-items'
 import type { RecordIdImportResult } from './journal-record-id-import'
 
-/** A Jcode snapshot is one JSON document, so a whole-file cap protects the importer. */
-const MAX_JCODE_SNAPSHOT_BYTES = 64 * 1024 * 1024
-
 /** Internal display roles and scheduled runs must not seed chat history. */
 function isInjectedContextMessage(message: Record<string, unknown>): boolean {
   if (message.display_role === 'system' || message.display_role === 'background_task') {
@@ -40,16 +37,6 @@ type ImportedBlock = {
   suffix: string
 }
 
-/** A Jcode image block carries base64; only reasonably sized images become inline refs. */
-function imageBlock(block: Record<string, unknown>): NativeChatBlock | null {
-  const data = extractString(block.data)
-  const mediaType = extractString(block.media_type) ?? 'image/png'
-  if (!data || data.length > 2 * 1024 * 1024) {
-    return null
-  }
-  return { type: 'image-ref', url: `data:${mediaType};base64,${data}`, alt: 'image' }
-}
-
 function toolResultOutput(value: unknown): string {
   if (typeof value === 'string') {
     return value
@@ -62,6 +49,18 @@ function toolResultOutput(value: unknown): string {
     return JSON.stringify(value)
   } catch {
     return String(value)
+  }
+}
+
+/** Jcode keeps arguments as an object, but older snapshots may carry a JSON string. */
+function toolInput(value: unknown): unknown {
+  if (typeof value !== 'string') {
+    return value ?? {}
+  }
+  try {
+    return JSON.parse(value)
+  } catch {
+    return value
   }
 }
 
@@ -95,7 +94,7 @@ function contentBlocks(
         block: {
           type: 'tool-call',
           name: extractString(block.name) ?? 'tool',
-          input: block.input ?? {},
+          input: toolInput(block.input),
           ...(extractString(block.id) ? { callId: extractString(block.id)! } : {})
         },
         suffix
@@ -106,17 +105,13 @@ function contentBlocks(
         block: {
           type: 'tool-result',
           output: toolResultOutput(block.content),
-          ...(block.is_error === true ? { isError: true } : {}),
+          ...(block.is_error === true || block.isError === true ? { isError: true } : {}),
           ...(extractString(block.tool_use_id) ? { callId: extractString(block.tool_use_id)! } : {})
         },
         suffix
       })
-    } else if (type === 'image') {
-      const image = imageBlock(block)
-      if (image) {
-        imported.push({ role: messageRole, block: image, suffix })
-      }
     }
+    // Images stay out of the journal: Jcode stores base64, which would exceed its row budget.
     // tool_reference is display metadata for the following tool call.
   }
   return imported
@@ -139,22 +134,20 @@ export async function prepareJcodeImport(
     if (!info.isFile()) {
       return { ok: false, error: `No transcript found for jcode session ${sessionId}` }
     }
-    if (info.size > MAX_JCODE_SNAPSHOT_BYTES) {
+    // A snapshot is read whole, so cap it at the retained-history budget rather than risk the
+    // main process. Larger sessions still open in a terminal and can be forked there.
+    if (info.size > retainedBytes) {
       return { ok: false, error: 'The saved conversation is too large to import.' }
     }
     const record = asRecord(JSON.parse(await readFile(filePath, 'utf8')))
     if (!record) {
       return { ok: false, error: 'The saved conversation could not be read.' }
     }
-    const storedId = extractString(record.id) ?? extractString(record.session_id)
-    const fileId = sessionIdFromFileName(filePath)
-    if (storedId && storedId !== sessionId && fileId !== sessionId) {
-      return {
-        ok: false,
-        error: 'The saved conversation does not match the requested provider identity.'
-      }
-    }
-    if (!storedId && fileId !== sessionId) {
+    const storedId =
+      extractString(record.id) ??
+      extractString(record.session_id) ??
+      sessionIdFromFileName(filePath)
+    if (storedId !== sessionId) {
       return {
         ok: false,
         error: 'The saved conversation does not match the requested provider identity.'
@@ -163,12 +156,7 @@ export async function prepareJcodeImport(
     signal?.throwIfAborted()
     if (source) {
       const cwd = extractString(record.working_dir) ?? extractString(record.working_directory)
-      await assertAdoptedSourceIdentity(
-        source,
-        { sessionId: storedId ?? fileId, cwd },
-        Boolean(cwd),
-        signal
-      )
+      await assertAdoptedSourceIdentity(source, { sessionId: storedId, cwd }, Boolean(cwd), signal)
     }
 
     const newest = createNewestItemWindow(retainedBytes)
