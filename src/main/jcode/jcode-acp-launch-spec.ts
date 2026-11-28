@@ -33,7 +33,8 @@ async function discardJcodeListingSession(session: {
 
 export const JCODE_LAUNCH_SPEC: AcpLaunchSpec = {
   agent: 'jcode',
-  command: 'jcode',
+  // The experiment build resolves its patched CLI absolutely, so another Jcode on PATH keeps working.
+  command: process.env.ORCA_JCODE_BIN?.trim() || 'jcode',
   args: () => ['acp'],
   env: {},
   dialect: GENERIC_ACP_DIALECT,
