@@ -135,6 +135,10 @@ function contentBlocks(
  *  they become legacy record ids. Split blocks get an index suffix to keep identities unique. */
 /** Jcode journals message appends beside the snapshot, so a terminal's latest turn can live only
  *  in the journal. Apply those appends once each, in order. */
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error
+}
+
 async function appendJournalMessages(
   filePath: string,
   snapshotMessages: unknown[],
@@ -153,7 +157,7 @@ async function appendJournalMessages(
     }
     journal = await readFile(journalPath, 'utf8')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (isErrnoException(error) && error.code === 'ENOENT') {
       return { ok: true, messages: snapshotMessages }
     }
     throw error
