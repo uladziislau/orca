@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { toast } from 'sonner'
 import { useAppStore } from '@/store/index'
 import { readIpcErrorMessage } from '@/runtime/errors/ipc-error'
 import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
@@ -148,6 +149,21 @@ export async function runNativeChatCliFork(args: {
     return current?.executionHostScope === subject.request.executionHostScope
   }
   if (!isCurrent()) {
+    return
+  }
+  // A working chat has reasoning that has not reached the saved session, so a fork started now
+  // would copy a turn that is still in flight and the terminal would never see the rest.
+  const working = [...useAppStore.getState().agentStatusByPaneKey.values()].some(
+    (row) => row.tabId === tab.id && row.state === 'working'
+  )
+  if (working) {
+    toast.info(
+      translate(
+        'components.native-chat.resumeInNewChat.agentBusy',
+        'Wait for the current turn to finish, then switch surfaces.'
+      )
+    )
+    args.onComplete?.()
     return
   }
   const release = () => {
