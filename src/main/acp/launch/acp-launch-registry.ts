@@ -43,6 +43,7 @@ import { QWEN_CODE_LAUNCH_SPEC } from '../../qwen-code/qwen-code-acp-launch-spec
 import { CLINE_LAUNCH_SPEC } from '../../cline/cline-acp-launch-spec'
 import { DEVIN_LAUNCH_SPEC } from '../../devin/devin-acp-launch-spec'
 import { CODEBUDDY_LAUNCH_SPEC } from '../../codebuddy/codebuddy-acp-launch-spec'
+import { JCODE_LAUNCH_SPEC } from '../../jcode/jcode-acp-launch-spec'
 import type { AcpLaunchSpec } from './acp-launch-contract'
 import { OPENCODE_MINIMUM_VERSIONS, OPENCODE2_MINIMUM_VERSIONS } from './acp-minimum-versions'
 
@@ -186,9 +187,16 @@ export const ACP_LAUNCH_SPECS: readonly AcpLaunchSpec[] = [
   QWEN_CODE_LAUNCH_SPEC,
   CLINE_LAUNCH_SPEC,
   DEVIN_LAUNCH_SPEC,
-  CODEBUDDY_LAUNCH_SPEC
+  CODEBUDDY_LAUNCH_SPEC,
+  JCODE_LAUNCH_SPEC
 ]
 
+/** A trimmed experiment build can expose Jcode as the only chat agent without deleting the others. */
+export const ACP_CHAT_LAUNCH_SPECS: readonly AcpLaunchSpec[] =
+  process.env.ORCA_ONLY_JCODE_CHAT === '1'
+    ? ACP_LAUNCH_SPECS.filter((spec) => spec.agent === 'jcode')
+    : ACP_LAUNCH_SPECS
+
 export function acpLaunchSpecFor(agent: string): AcpLaunchSpec | null {
-  return ACP_LAUNCH_SPECS.find((spec) => spec.agent === agent) ?? null
+  return ACP_CHAT_LAUNCH_SPECS.find((spec) => spec.agent === agent) ?? null
 }

@@ -76,11 +76,13 @@ export function getDevInstanceIdentity(
   const devLabel = cleanEnvValue(env.ORCA_DEV_INSTANCE_LABEL) ?? formatLabel(branch, worktreeName)
   const dockTitle =
     cleanEnvValue(env.ORCA_DEV_DOCK_TITLE) ?? `${BASE_APP_NAME}: ${branch ?? devLabel ?? 'dev'}`
+  // A separate fork can pin its own dev app name without touching the shared dev identity.
+  const appName = cleanEnvValue(env.ORCA_DEV_APP_NAME)
 
   return {
-    name: dockTitle,
+    name: appName ?? dockTitle,
     // Share one dev Keychain key; branch identity remains in the display name.
-    appName: `${BASE_APP_NAME} Dev`,
+    appName: appName ?? `${BASE_APP_NAME} Dev`,
     isDev: true,
     devLabel,
     devBranch: branch,
