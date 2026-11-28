@@ -8,6 +8,7 @@ import type {
   NativeChatMessage,
   NativeChatRole
 } from '../../../../shared/native-chat/native-chat-types'
+import { agentJournalItemKey } from '../../../../shared/agent-session/journal/agent-session-journal-item-key'
 import { extractString } from '../../../../shared/text/trimmed-string'
 import type { JournalPayloadLimits } from '../item-lifecycle/journal-payload-bounds'
 import {
@@ -26,8 +27,19 @@ function isInjectedContextMessage(message: Record<string, unknown>): boolean {
   if (message.role === 'system') {
     return true
   }
-  const text = extractContentText(message.content) ?? ''
-  return text.startsWith('[Scheduled task]') || text.startsWith('<system-reminder>')
+  const content = message.content
+  if (typeof content === 'string') {
+    return isInjectedPrefix(content)
+  }
+  return arrayValue(content).some((raw) => {
+    const block = asRecord(raw)
+    return block?.type === 'text' && isInjectedPrefix(extractString(block.text))
+  })
+}
+
+/** Only text blocks are checked; a tool result can be megabytes and never a reminder. */
+function isInjectedPrefix(text: string | null): boolean {
+  return Boolean(text?.startsWith('[Scheduled task]') || text?.startsWith('<system-reminder>'))
 }
 
 type ImportedBlock = {
@@ -89,24 +101,26 @@ function contentBlocks(
         imported.push({ role: 'reasoning', block: { type: 'text', text }, suffix })
       }
     } else if (type === 'tool_use') {
+      const callId = extractString(block.id)
       imported.push({
         role: 'assistant',
         block: {
           type: 'tool-call',
           name: extractString(block.name) ?? 'tool',
           input: toolInput(block.input),
-          ...(extractString(block.id) ? { callId: extractString(block.id)! } : {})
+          ...(callId ? { callId } : {})
         },
         suffix
       })
     } else if (type === 'tool_result') {
+      const callId = extractString(block.tool_use_id)
       imported.push({
         role: 'tool',
         block: {
           type: 'tool-result',
           output: toolResultOutput(block.content),
           ...(block.is_error === true || block.isError === true ? { isError: true } : {}),
-          ...(extractString(block.tool_use_id) ? { callId: extractString(block.tool_use_id)! } : {})
+          ...(callId ? { callId } : {})
         },
         suffix
       })
@@ -161,6 +175,7 @@ export async function prepareJcodeImport(
 
     const newest = createNewestItemWindow(retainedBytes)
     let imported = 0
+    let latestReplyId: string | undefined
     const rawMessages = arrayValue(record.messages)
     for (const [messageIndex, rawMessage] of rawMessages.entries()) {
       signal?.throwIfAborted()
@@ -194,10 +209,31 @@ export async function prepareJcodeImport(
             limits
           )
         )
+        if (part.role === 'assistant' && part.block.type === 'text') {
+          latestReplyId = chat.id
+        }
         imported++
       }
     }
-    return { ok: true, items: newest.items(), sourceEmpty: imported === 0 }
+    // ACP session/fork always copies the whole saved snapshot, so only its newest reply is a
+    // provable tip. Older replies would need provider-native turn boundaries Jcode does not keep.
+    return {
+      ok: true,
+      items: newest.items(),
+      sourceEmpty: imported === 0,
+      ...(latestReplyId
+        ? {
+            forkTipItemIds: [
+              agentJournalItemKey({
+                provider: 'legacy',
+                agent: 'jcode',
+                sessionId,
+                recordId: latestReplyId
+              })
+            ]
+          }
+        : {})
+    }
   } catch (error) {
     return {
       ok: false,

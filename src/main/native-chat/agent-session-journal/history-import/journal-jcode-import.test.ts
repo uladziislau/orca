@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { prepareJcodeImport } from './journal-jcode-import'
+import { agentJournalItemKey } from '../../../../shared/agent-session/journal/agent-session-journal-item-key'
 import {
   LEGACY_IMPORT_BLOCK_LIMITS,
   MAX_LEGACY_IMPORT_RETAINED_BYTES
@@ -93,6 +94,14 @@ describe('jcode transcript import', () => {
       }
     ])
     expect(imported.items[0]?.observedAt).toBe(Date.parse('2026-11-28T17:32:54Z'))
+    expect(imported.forkTipItemIds).toEqual([
+      agentJournalItemKey({
+        provider: 'legacy',
+        agent: 'jcode',
+        sessionId: id,
+        recordId: 'answer:0'
+      })
+    ])
   })
 
   it('refuses a snapshot whose id and file name are another session', async () => {
@@ -153,6 +162,7 @@ describe('jcode transcript import', () => {
         blocks: [{ type: 'tool-result', output: 'denied', isError: true, callId: 'tool-1' }]
       }
     ])
+    expect(imported.forkTipItemIds).toBeUndefined()
   })
 
   it('skips system reminders and accepts a snapshot without a cwd', async () => {
@@ -174,7 +184,11 @@ describe('jcode transcript import', () => {
       return
     }
     expect(imported.items).toHaveLength(1)
-    expect(imported.items[0]?.identity.recordId).toBe('prompt:0')
+    expect(imported.items[0]?.identity).toMatchObject({
+      provider: 'legacy',
+      agent: 'jcode',
+      recordId: 'prompt:0'
+    })
   })
 
   it('refuses a snapshot whose stored id differs even when its file name matches', async () => {
