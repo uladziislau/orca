@@ -11,7 +11,7 @@ import {
   type CliConversationRowAgent
 } from '../../../../../shared/agent-session/view/structured-agent-cli-conversation-adoption'
 import { resolvePaneResumeInNewChatOffer } from './tab-session-history-switch'
-import { cliChatResumeSourceIsBusy } from '../../../../../shared/agent-session/view/cli-chat-resume-activity'
+import { cliChatResumeSourceIsBusy } from '../../../../../shared/agent-session/view/agent-handoff-activity'
 
 export type CliChatResumeSource = {
   tabId: string
