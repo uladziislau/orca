@@ -127,6 +127,49 @@ describe('jcode transcript import', () => {
     expect(imported).toMatchObject({ ok: true, items: [], sourceEmpty: true })
   })
 
+  it('applies journal appends the snapshot does not contain yet', async () => {
+    await writeSnapshot({
+      id,
+      working_dir: dir,
+      messages: [
+        { id: 'prompt', role: 'user', content: [{ type: 'text', text: 'first' }] },
+        { id: 'answer', role: 'assistant', content: [{ type: 'text', text: 'one' }] }
+      ]
+    })
+    await writeFile(
+      join(dir, `${id}.journal.jsonl`),
+      [
+        JSON.stringify({
+          append_messages: [
+            { id: 'answer', role: 'assistant', content: [{ type: 'text', text: 'one' }] },
+            { id: 'prompt-2', role: 'user', content: [{ type: 'text', text: 'second' }] },
+            { id: 'answer-2', role: 'assistant', content: [{ type: 'text', text: 'two' }] }
+          ]
+        })
+      ].join('\n')
+    )
+
+    const imported = await prepare(join(dir, `${id}.json`))
+    expect(imported.ok).toBe(true)
+    if (!imported.ok) {
+      return
+    }
+    expect(imported.items.map((item) => item.identity)).toEqual([
+      { provider: 'legacy', agent: 'jcode', sessionId: id, recordId: 'prompt:0' },
+      { provider: 'legacy', agent: 'jcode', sessionId: id, recordId: 'answer:0' },
+      { provider: 'legacy', agent: 'jcode', sessionId: id, recordId: 'prompt-2:0' },
+      { provider: 'legacy', agent: 'jcode', sessionId: id, recordId: 'answer-2:0' }
+    ])
+    expect(imported.forkTipItemIds).toEqual([
+      agentJournalItemKey({
+        provider: 'legacy',
+        agent: 'jcode',
+        sessionId: id,
+        recordId: 'answer-2:0'
+      })
+    ])
+  })
+
   it('parses JSON-string tool input and keeps an error result', async () => {
     await writeSnapshot({
       id,

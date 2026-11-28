@@ -133,6 +133,64 @@ function contentBlocks(
 
 /** Jcode sessions store messages as a JSON array of content blocks; message ids are stable, so
  *  they become legacy record ids. Split blocks get an index suffix to keep identities unique. */
+/** Jcode journals message appends beside the snapshot, so a terminal's latest turn can live only
+ *  in the journal. Apply those appends once each, in order. */
+async function appendJournalMessages(
+  filePath: string,
+  snapshotMessages: unknown[],
+  retainedBytes: number,
+  signal: AbortSignal | undefined
+): Promise<{ ok: true; messages: unknown[] } | { ok: false; error: string }> {
+  const journalPath = filePath.replace(/\.json$/, '.journal.jsonl')
+  let journal: string
+  try {
+    const info = await stat(journalPath)
+    if (!info.isFile()) {
+      return { ok: true, messages: snapshotMessages }
+    }
+    if (info.size > retainedBytes) {
+      return { ok: false, error: 'The saved conversation is too large to import.' }
+    }
+    journal = await readFile(journalPath, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { ok: true, messages: snapshotMessages }
+    }
+    throw error
+  }
+  const messages = [...snapshotMessages]
+  const known = new Set(
+    snapshotMessages
+      .map((message) => extractString(asRecord(message)?.id))
+      .filter((messageId): messageId is string => messageId !== null)
+  )
+  for (const line of journal.split('\n')) {
+    signal?.throwIfAborted()
+    if (!line.trim()) {
+      continue
+    }
+    let entry: Record<string, unknown> | null
+    try {
+      entry = asRecord(JSON.parse(line))
+    } catch {
+      // A crash can leave one partial trailing line; earlier appends stay valid.
+      continue
+    }
+    for (const appended of arrayValue(entry?.append_messages)) {
+      const message = asRecord(appended)
+      const messageId = extractString(message?.id)
+      if (!message || (messageId && known.has(messageId))) {
+        continue
+      }
+      if (messageId) {
+        known.add(messageId)
+      }
+      messages.push(message)
+    }
+  }
+  return { ok: true, messages }
+}
+
 export async function prepareJcodeImport(
   sessionId: string,
   options: { filePath?: string; source?: AdoptedTranscriptSource; signal?: AbortSignal },
@@ -173,10 +231,19 @@ export async function prepareJcodeImport(
       await assertAdoptedSourceIdentity(source, { sessionId: storedId, cwd }, Boolean(cwd), signal)
     }
 
+    const merged = await appendJournalMessages(
+      filePath,
+      arrayValue(record.messages),
+      retainedBytes,
+      signal
+    )
+    if (!merged.ok) {
+      return merged
+    }
     const newest = createNewestItemWindow(retainedBytes)
     let imported = 0
     let latestReplyId: string | undefined
-    const rawMessages = arrayValue(record.messages)
+    const rawMessages = merged.messages
     for (const [messageIndex, rawMessage] of rawMessages.entries()) {
       signal?.throwIfAborted()
       const message = asRecord(rawMessage)
